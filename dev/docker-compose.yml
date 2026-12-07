@@ -1,0 +1,16 @@
+# Локальний Firebird 3.0 для розробки — копія бази УкрСкладу.
+# Порт 3053 як у магазині, щоб конфіг синхронізатора був однаковим.
+services:
+  firebird:
+    image: firebirdsql/firebird:3
+    platform: linux/amd64
+    container_name: procraft-fb
+    environment:
+      FIREBIRD_ROOT_PASSWORD: masterkey
+      TZ: Europe/Kyiv
+    ports:
+      - "127.0.0.1:3053:3050"
+    volumes:
+      - ./fbdata:/var/lib/firebird/data
+      - ../data:/backup:ro
+    restart: unless-stopped

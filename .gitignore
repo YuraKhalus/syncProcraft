@@ -1,0 +1,23 @@
+# macOS
+.DS_Store
+
+# Бази УкрСкладу та резервні копії — повні фінансові дані магазину, НІКОЛИ не комітити
+*.fbk
+*.fdb
+*.tcb
+*.gdb
+dev/fbdata/
+
+# Робочі дані: скріншоти з закупівельними цінами, експорти сайту, чужі документи
+screenshots/
+site-export/
+data/*
+!data/site-import-*.png
+
+# Секрети та згенеровані файли синхронізатора
+.env
+*.env
+!.env.example
+out/
+logs/
+node_modules/
