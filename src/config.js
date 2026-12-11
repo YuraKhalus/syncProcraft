@@ -1,6 +1,7 @@
 // Завантаження config.json (без секретів) + .env (секрети) з валідацією та значеннями за замовчуванням.
 import fs from 'node:fs';
 import path from 'node:path';
+import { parseEnv } from 'node:util';
 
 export const DEFAULTS = {
   firebird: {
@@ -109,9 +110,13 @@ export function loadConfig(configPath = 'config.json') {
   const abs = path.resolve(configPath);
   const baseDir = path.dirname(abs);
   const envPath = path.join(baseDir, '.env');
-  if (fs.existsSync(envPath)) process.loadEnvFile(envPath);
+  if (fs.existsSync(envPath)) {
+    // Свій розбір замість process.loadEnvFile: файл, збережений у Windows, може мати BOM і CRLF.
+    const vars = parseEnv(fs.readFileSync(envPath, 'utf8').replace(/^\uFEFF/, ''));
+    for (const [k, v] of Object.entries(vars)) if (process.env[k] === undefined) process.env[k] = v.trim();
+  }
 
-  const user = fs.existsSync(abs) ? JSON.parse(fs.readFileSync(abs, 'utf8')) : {};
+  const user = fs.existsSync(abs) ? JSON.parse(fs.readFileSync(abs, 'utf8').replace(/^\uFEFF/, '')) : {};
   const cfg = deepMerge(DEFAULTS, user);
   cfg.baseDir = baseDir;
   cfg.firebird.password = process.env.FB_PASSWORD ?? '';
