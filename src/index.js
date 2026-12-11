@@ -1,0 +1,240 @@
+#!/usr/bin/env node
+// Синхронізатор УкрСклад → procraftshop.com.
+// Команди:
+//   sync [--dry-run] [--approve] [--no-upload]   основний цикл
+//   check                                         перевірити конфіг і всі з'єднання
+//   candidates                                    список товарів УкрСкладу, яких немає на сайті
+//   approve-new <sku...>                          схвалити нові товари для створення на сайті
+// Загальний параметр: --config <шлях до config.json> (за замовчуванням ./config.json)
+// Коди виходу: 0 — успіх, 1 — помилка, 2 — публікацію відмінено захисним правилом.
+import fs from 'node:fs';
+import path from 'node:path';
+import { loadConfig, validate } from './config.js';
+import { readItems, ping } from './ukrsklad.js';
+import { loadSiteCatalog } from './siteCatalog.js';
+import { buildOffers } from './transform.js';
+import { checkFeed } from './guards.js';
+import { buildYml, validateYml, contentHash } from './feed/yml.js';
+import { writeReports } from './report.js';
+import { loadState, saveState, loadMeta, saveMeta, loadApproved, saveApproved } from './state.js';
+import { publish, checkAccess, rawUrl } from './publish/github.js';
+import { notify, checkBot } from './notify/telegram.js';
+import { createLogger } from './log.js';
+import { acquireLock } from './lock.js';
+
+const RUN_TIMEOUT_MS = 5 * 60_000;
+
+function parseArgs(argv) {
+  const [command = 'help', ...rest] = argv;
+  const flags = new Set();
+  const positional = [];
+  let config = 'config.json';
+  for (let i = 0; i < rest.length; i++) {
+    if (rest[i] === '--config') config = rest[++i];
+    else if (rest[i].startsWith('--')) flags.add(rest[i].slice(2));
+    else positional.push(rest[i]);
+  }
+  return { command, flags, positional, config };
+}
+
+const today = () => new Date().toISOString().slice(0, 10);
+
+/** Зібрати все спільне для sync / candidates: дані, пропозиції, звіти. */
+async function prepare(cfg, log, { approve }) {
+  const items = await readItems(cfg.firebird);
+  log('info', `УкрСклад: прочитано ${items.length} товарів`);
+  const site = await loadSiteCatalog(cfg, log);
+  log('info', `Сайт: ${site.products.size} товарів (джерело: ${site.source}, ${site.fetchedAt})`);
+  const prev = loadState(cfg);
+  const approved = loadApproved(cfg);
+  const result = buildOffers({ items, site: site.products, prev, approved, cfg, approve });
+  const reports = writeReports(cfg, result.rows);
+  return { site, prev, approved, ...result, reports };
+}
+
+async function cmdSync(cfg, log, flags) {
+  const dryRun = flags.has('dry-run');
+  const noUpload = dryRun || flags.has('no-upload');
+  const approve = flags.has('approve');
+  const meta = loadMeta(cfg);
+  let release;
+  try {
+    release = acquireLock(cfg);
+  } catch (e) {
+    log('warn', e.message); // інша копія ще працює — це не помилка, просто пропускаємо запуск
+    return 0;
+  }
+  let exitCode = 0;
+  try {
+    const p = await prepare(cfg, log, { approve });
+    const { offers, holds, warnings, reports } = p;
+    log('info', `Статуси: ${JSON.stringify(reports.counts)}`);
+    for (const w of warnings) log('warn', w);
+    for (const h of holds) log('warn', `Утримано ціну ${h.sku}: ${h.from} → ${h.to} (${h.changePct} %)`);
+
+    const { abort, stats } = checkFeed({
+      siteCount: p.site.products.size, prev: p.prev, offers, site: p.site.products, approved: p.approved, cfg, approve,
+    });
+    const xml = buildYml(offers, cfg.feed);
+    abort.push(...validateYml(xml, offers.length).map((e) => `G5: ${e}`));
+    const feedPath = path.join(cfg.resolve(cfg.paths.out), 'feed.xml');
+    fs.writeFileSync(feedPath, xml);
+    const promos = offers.filter((o) => o.oldPrice > 0).length;
+    const preorders = offers.filter((o) => o.availability === 'preorder').length;
+    const summary =
+      `товарів у фіді: ${offers.length}, змінених цін: ${stats.priceChanged}, утримано: ${holds.length}, ` +
+      `акцій: ${promos}, передзамовлень: ${preorders}, нових: ${stats.newCount}`;
+    log('info', `Фід: ${feedPath} (${summary})`);
+    log('info', `Звіт змін: ${reports.report}`);
+
+    if (abort.length) {
+      for (const a of abort) log('error', a);
+      if (!dryRun) {
+        await notify(cfg, `⛔ Procraft sync: публікацію ВІДМІНЕНО\n${abort.join('\n')}`, log);
+        meta.lastRunFailed = true;
+      }
+      return 2;
+    }
+
+    if (noUpload) {
+      log('info', dryRun ? 'Dry-run: нічого не публікувалось і стан не змінювався' : '--no-upload: фід не опубліковано');
+      return 0;
+    }
+
+    const res = await publish(cfg.github, cfg.secrets.githubToken, xml, `feed: ${summary}`, contentHash);
+    log('info', res.changed ? `Опубліковано: ${res.commitUrl ?? rawUrl(cfg.github)}` : 'Фід не змінився — публікація не потрібна');
+
+    saveState(cfg, {
+      publishedAt: new Date().toISOString(),
+      hash: contentHash(xml),
+      offerCount: offers.length,
+      siteSkuCount: p.site.products.size,
+      items: p.nextItems,
+    });
+    if (p.approvedDone.length) {
+      const left = new Set([...p.approved].filter((s) => !p.approvedDone.includes(s)));
+      saveApproved(cfg, left);
+      log('info', `Вже на сайті, прибрано зі схвалених: ${p.approvedDone.join(', ')}`);
+    }
+
+    if (holds.length) {
+      await notify(cfg, `⚠️ Procraft sync: утримано ${holds.length} цін (зміна > ${cfg.guards.maxItemPriceChange * 100} %)\n` +
+        holds.slice(0, 20).map((h) => `${h.sku}: ${h.from} → ${h.to}`).join('\n') +
+        '\nПеревірте та за потреби запустіть sync --approve', log);
+    }
+    if (meta.lastRunFailed) await notify(cfg, `✅ Procraft sync відновився: ${summary}`, log);
+    if (cfg.telegram.dailySummary && meta.lastSummaryDate !== today()) {
+      const missing = reports.counts.missing_in_ukrsklad ?? 0;
+      await notify(cfg, `✅ Procraft sync працює. ${summary}` +
+        (missing ? `\nНа сайті ${missing} товарів, яких немає в УкрСкладі (out/assortment.csv)` : ''), log);
+      meta.lastSummaryDate = today();
+    }
+    meta.lastRunFailed = false;
+  } catch (e) {
+    log('error', e.stack ?? String(e));
+    if (!dryRun) {
+      await notify(cfg, `❌ Procraft sync: помилка\n${e.message}`, log);
+      meta.lastRunFailed = true;
+    }
+    exitCode = 1;
+  } finally {
+    release();
+    if (!dryRun) saveMeta(cfg, meta);
+  }
+  return exitCode;
+}
+
+async function cmdCheck(cfg, log) {
+  let ok = true;
+  const step = async (name, fn) => {
+    try {
+      log('info', `✔ ${name}: ${await fn()}`);
+    } catch (e) {
+      ok = false;
+      log('error', `✘ ${name}: ${e.message}`);
+    }
+  };
+  await step('Firebird', async () => {
+    const r = await ping(cfg.firebird);
+    return `версія ${r.version}, товарів ${r.products}`;
+  });
+  await step('Каталог сайту', async () => {
+    const c = await loadSiteCatalog(cfg, log);
+    return `${c.products.size} товарів (джерело: ${c.source})`;
+  });
+  if (cfg.github.owner && cfg.secrets.githubToken) {
+    await step('GitHub', async () => {
+      const r = await checkAccess(cfg.github, cfg.secrets.githubToken);
+      if (!r.canPush) throw new Error('токен не має права запису в репозиторій');
+      return `${cfg.github.owner}/${cfg.github.repo} (${r.private ? 'приватний!' : 'публічний'}), фід: ${rawUrl(cfg.github)}`;
+    });
+  } else log('warn', '– GitHub: не налаштовано');
+  if (cfg.telegram.enabled) await step('Telegram', async () => `бот @${await checkBot(cfg)}`);
+  else log('warn', '– Telegram: вимкнено');
+  return ok ? 0 : 1;
+}
+
+async function cmdCandidates(cfg, log) {
+  const p = await prepare(cfg, log, { approve: false });
+  log('info', `Кандидатів: ${p.reports.counts.candidate ?? 0}, схвалено й очікують: ${p.reports.counts.new ?? 0}`);
+  log('info', `Список: ${p.reports.candidates}`);
+  if (!cfg.newProducts.enabled) log('warn', 'newProducts.enabled = false — схвалені товари не потраплять у фід');
+  return 0;
+}
+
+async function cmdApproveNew(cfg, log, skus) {
+  if (!skus.length) throw new Error('Вкажіть SKU: approve-new 030401 030402');
+  const p = await prepare(cfg, log, { approve: false });
+  const byStatus = new Map(p.rows.map((r) => [r.sku, r]));
+  const approved = loadApproved(cfg);
+  let added = 0;
+  for (const sku of skus) {
+    const r = byStatus.get(sku);
+    if (!r) log('error', `${sku}: немає в УкрСкладі`);
+    else if (r.status === 'candidate' || r.status === 'new') { approved.add(sku); added++; log('info', `${sku}: схвалено (${r.name}, ${r.skladPrice} грн)`); }
+    else log('error', `${sku}: не можна схвалити — статус «${r.status}» ${r.note}`);
+  }
+  saveApproved(cfg, approved);
+  if (!cfg.newProducts.enabled) log('warn', 'newProducts.enabled = false — увімкніть, щоб товари потрапили у фід');
+  return added === skus.length ? 0 : 1;
+}
+
+const HELP = `Використання: node src/index.js <команда> [--config config.json]
+  sync [--dry-run] [--approve] [--no-upload]
+  check
+  candidates
+  approve-new <sku...>`;
+
+async function main() {
+  const { command, flags, positional, config } = parseArgs(process.argv.slice(2));
+  if (command === 'help' || flags.has('help')) {
+    console.log(HELP);
+    return 0;
+  }
+  const cfg = loadConfig(config);
+  const errors = validate(cfg, { needPublish: command === 'sync' && !flags.has('dry-run') && !flags.has('no-upload') });
+  if (errors.length) {
+    console.error(`Помилки конфігурації (${path.resolve(config)}):\n- ${errors.join('\n- ')}`);
+    return 1;
+  }
+  const log = createLogger(cfg);
+  switch (command) {
+    case 'sync': return cmdSync(cfg, log, flags);
+    case 'check': return cmdCheck(cfg, log);
+    case 'candidates': return cmdCandidates(cfg, log);
+    case 'approve-new': return cmdApproveNew(cfg, log, positional);
+    default:
+      console.error(HELP);
+      return 1;
+  }
+}
+
+setTimeout(() => {
+  console.error(`Перевищено час виконання ${RUN_TIMEOUT_MS / 60000} хв`);
+  process.exit(1);
+}, RUN_TIMEOUT_MS).unref();
+
+main().then((code) => { process.exitCode = code; }, (e) => {
+  console.error(e.stack ?? e);
+  process.exitCode = 1;
+});

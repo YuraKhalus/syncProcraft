@@ -1,0 +1,13 @@
+{
+  "firebird": {
+    "host": "127.0.0.1",
+    "port": 3053,
+    "database": "/var/lib/firebird/data/sklad.fdb",
+    "user": "SYSDBA",
+    "warehouseId": 1
+  },
+  "site": {
+    "skuSource": { "url": "", "fallbackCsv": "../site-export/products.csv" }
+  },
+  "paths": { "state": "../state", "out": "../out", "logs": "../logs" }
+}

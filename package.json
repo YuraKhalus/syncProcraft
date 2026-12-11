@@ -1,0 +1,19 @@
+{
+  "name": "procraft-sync",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Синхронізація цін і залишків УкрСклад → procraftshop.com через YML-фід",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "sync": "node src/index.js sync",
+    "check": "node src/index.js check",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "fast-xml-parser": "5.12.1",
+    "node-firebird": "2.21.0"
+  }
+}

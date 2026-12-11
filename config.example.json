@@ -1,0 +1,38 @@
+{
+  "firebird": {
+    "host": "127.0.0.1",
+    "port": 3053,
+    "database": "C:\\ProgramData\\UkrSklad7S\\db\\Sklad.tcb",
+    "user": "SYSDBA",
+    "warehouseId": 1
+  },
+  "site": {
+    "skuSource": {
+      "url": "",
+      "fallbackCsv": "site-export/products.csv",
+      "cacheMaxAgeDays": 7
+    }
+  },
+  "feed": {
+    "stockMode": "quantity+status",
+    "promoMode": "auto",
+    "promo": { "minDropPct": 5 },
+    "shopName": "Procraft"
+  },
+  "newProducts": {
+    "enabled": false,
+    "approvedFile": "config/new-products.txt",
+    "category": "Нові з УкрСкладу",
+    "maxPerRun": 30
+  },
+  "missingInUkrsklad": { "mode": "report" },
+  "preorder": { "enabled": false },
+  "guards": {
+    "minSiteSkuRatio": 0.5,
+    "minOffersRatio": 0.8,
+    "maxItemPriceChange": 0.5,
+    "maxChangedShare": 0.3
+  },
+  "github": { "owner": "", "repo": "procraft-feed", "path": "feed.xml", "branch": "main" },
+  "telegram": { "enabled": false, "dailySummary": true }
+}

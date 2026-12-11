@@ -21,3 +21,8 @@ data/*
 out/
 logs/
 node_modules/
+
+# Робочий стан синхронізатора та налаштування конкретного ПК
+state/
+/config.json
+**/config/new-products.txt
