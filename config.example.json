@@ -8,7 +8,7 @@
   },
   "site": {
     "skuSource": {
-      "url": "",
+      "url": "https://procraftshop.com/api/public/feed/google?orgId=e26578ed-2515-4be4-a015-2893777641e2",
       "fallbackCsv": "site-export/products.csv",
       "cacheMaxAgeDays": 7
     }
@@ -33,6 +33,6 @@
     "maxItemPriceChange": 0.5,
     "maxChangedShare": 0.3
   },
-  "github": { "owner": "", "repo": "procraft-feed", "path": "feed.xml", "branch": "main" },
+  "github": { "owner": "yuriiBiz", "repo": "feed", "path": "feed.xml", "branch": "main" },
   "telegram": { "enabled": false, "dailySummary": true }
 }

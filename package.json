@@ -10,7 +10,7 @@
   "scripts": {
     "sync": "node src/index.js sync",
     "check": "node src/index.js check",
-    "test": "node --test"
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
     "fast-xml-parser": "5.12.1",

@@ -7,7 +7,9 @@
     "warehouseId": 1
   },
   "site": {
-    "skuSource": { "url": "", "fallbackCsv": "../site-export/products.csv" }
+    "skuSource": { "url": "https://procraftshop.com/api/public/feed/google?orgId=e26578ed-2515-4be4-a015-2893777641e2", "fallbackCsv": "../site-export/products.csv" }
   },
+  "github": { "owner": "yuriiBiz", "repo": "feed", "path": "feed.xml", "branch": "main" },
+  "telegram": { "enabled": true, "dailySummary": true },
   "paths": { "state": "../state", "out": "../out", "logs": "../logs" }
 }

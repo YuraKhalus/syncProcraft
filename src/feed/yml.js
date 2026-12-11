@@ -1,6 +1,9 @@
 // Генерація YML-фіду для «Імпорт за посиланням» сайту.
-// УВАГА: мапінг тегів — припущення за стандартом YML. Остаточно звірити з прикладом від розробників сайту
-// (який тег вони читають як SKU: offer id чи vendorCode, як задається категорія тощо) — змінювати лише MAPPING.
+// Мапінг тегів перевірено тестовими імпортами 11.12.2026 (scripts/tag-probe.js):
+//   ✔ артикул: <vendorCode>, а якщо його немає — <offer id>;  ✔ <price>;  ✔ <stock_quantity>;
+//   ✔ <oldprice> (закреслена ціна);  ✔ рядок без <name> лише оновлює наявний товар, новий не створює;
+//   ✘ <availability>preorder — ігнорується: на сайті ввімкнено «Облік залишків», наявність = залишок.
+//   ? <oldprice>0 знімає акцію — перевіряється поверненням тесту; категорія для нових товарів — не перевірено.
 import crypto from 'node:crypto';
 import { XMLParser } from 'fast-xml-parser';
 
@@ -10,7 +13,7 @@ export const MAPPING = {
   price: 'price',
   oldPrice: 'oldprice',
   availableAttr: 'available', // <offer available="true|false"> (true лише для in_stock)
-  availabilityTag: 'availability', // <availability>in_stock|out_of_stock|preorder</availability>; null — не писати
+  availabilityTag: 'availability', // сайт зараз ігнорує (облік залишків увімкнено); лишаємо на випадок, якщо розробники додадуть підтримку
   quantity: 'stock_quantity',
   name: 'name',
   categoryId: 'categoryId',

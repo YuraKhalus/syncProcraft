@@ -2,6 +2,7 @@
 // Синхронізатор УкрСклад → procraftshop.com.
 // Команди:
 //   sync [--dry-run] [--approve] [--no-upload]   основний цикл
+//   sync --only <sku,sku>                         тестова публікація лише вказаних товарів (стан не змінюється)
 //   check                                         перевірити конфіг і всі з'єднання
 //   candidates                                    список товарів УкрСкладу, яких немає на сайті
 //   approve-new <sku...>                          схвалити нові товари для створення на сайті
@@ -29,12 +30,14 @@ function parseArgs(argv) {
   const flags = new Set();
   const positional = [];
   let config = 'config.json';
+  let only = null;
   for (let i = 0; i < rest.length; i++) {
     if (rest[i] === '--config') config = rest[++i];
+    else if (rest[i] === '--only') only = new Set((rest[++i] ?? '').split(',').map((s) => s.trim()).filter(Boolean));
     else if (rest[i].startsWith('--')) flags.add(rest[i].slice(2));
     else positional.push(rest[i]);
   }
-  return { command, flags, positional, config };
+  return { command, flags, positional, config, only };
 }
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -52,7 +55,7 @@ async function prepare(cfg, log, { approve }) {
   return { site, prev, approved, ...result, reports };
 }
 
-async function cmdSync(cfg, log, flags) {
+async function cmdSync(cfg, log, flags, only) {
   const dryRun = flags.has('dry-run');
   const noUpload = dryRun || flags.has('no-upload');
   const approve = flags.has('approve');
@@ -67,13 +70,32 @@ async function cmdSync(cfg, log, flags) {
   let exitCode = 0;
   try {
     const p = await prepare(cfg, log, { approve });
-    const { offers, holds, warnings, reports } = p;
+    let { offers, holds } = p;
+    const { warnings, reports } = p;
+    let guardCfg = cfg;
+    if (only) {
+      // Тестовий режим: лише вибрані SKU. G2/G4 тут не мають сенсу (фід навмисно крихітний),
+      // а стан не зберігаємо, щоб наступний повний запуск порівнювався з останньою повною публікацією.
+      const rowBySku = new Map(p.rows.map((r) => [r.sku, r]));
+      for (const sku of only) {
+        const r = rowBySku.get(sku);
+        if (!r) throw new Error(`--only: ${sku} немає в УкрСкладі`);
+        if (!r.offer) throw new Error(`--only: ${sku} не потрапляє у фід (статус «${r.status}» ${r.note ?? ''})`);
+      }
+      offers = offers.filter((o) => only.has(o.sku));
+      holds = holds.filter((h) => only.has(h.sku));
+      guardCfg = { ...cfg, guards: { ...cfg.guards, minOffersRatio: 0, maxChangedShare: 1 } };
+      for (const o of offers) {
+        const r = rowBySku.get(o.sku);
+        log('info', `--only ${o.sku} «${r.name}»: сайт ${JSON.stringify(p.site.products.get(o.sku))} → фід ${JSON.stringify(o)}`);
+      }
+    }
     log('info', `Статуси: ${JSON.stringify(reports.counts)}`);
     for (const w of warnings) log('warn', w);
     for (const h of holds) log('warn', `Утримано ціну ${h.sku}: ${h.from} → ${h.to} (${h.changePct} %)`);
 
     const { abort, stats } = checkFeed({
-      siteCount: p.site.products.size, prev: p.prev, offers, site: p.site.products, approved: p.approved, cfg, approve,
+      siteCount: p.site.products.size, prev: p.prev, offers, site: p.site.products, approved: p.approved, cfg: guardCfg, approve,
     });
     const xml = buildYml(offers, cfg.feed);
     abort.push(...validateYml(xml, offers.length).map((e) => `G5: ${e}`));
@@ -103,6 +125,10 @@ async function cmdSync(cfg, log, flags) {
 
     const res = await publish(cfg.github, cfg.secrets.githubToken, xml, `feed: ${summary}`, contentHash);
     log('info', res.changed ? `Опубліковано: ${res.commitUrl ?? rawUrl(cfg.github)}` : 'Фід не змінився — публікація не потрібна');
+    if (only) {
+      log('warn', `Тестова публікація (${offers.length} тов.): стан не збережено. Фід: ${rawUrl(cfg.github)}`);
+      return 0;
+    }
 
     saveState(cfg, {
       publishedAt: new Date().toISOString(),
@@ -169,7 +195,15 @@ async function cmdCheck(cfg, log) {
       return `${cfg.github.owner}/${cfg.github.repo} (${r.private ? 'приватний!' : 'публічний'}), фід: ${rawUrl(cfg.github)}`;
     });
   } else log('warn', '– GitHub: не налаштовано');
-  if (cfg.telegram.enabled) await step('Telegram', async () => `бот @${await checkBot(cfg)}`);
+  if (cfg.telegram.enabled) {
+    await step('Telegram', async () => {
+      const bot = await checkBot(cfg);
+      let sendErr = '';
+      const sent = await notify(cfg, '🔧 Procraft sync: тестове повідомлення від команди check', (_l, m) => { sendErr = m; });
+      if (!sent) throw new Error(`бот @${bot} є, але повідомлення в чат не надіслано: ${sendErr} (перевірте TELEGRAM_CHAT_ID і що ви написали боту /start)`);
+      return `бот @${bot}, тестове повідомлення надіслано`;
+    });
+  }
   else log('warn', '– Telegram: вимкнено');
   return ok ? 0 : 1;
 }
@@ -200,13 +234,13 @@ async function cmdApproveNew(cfg, log, skus) {
 }
 
 const HELP = `Використання: node src/index.js <команда> [--config config.json]
-  sync [--dry-run] [--approve] [--no-upload]
+  sync [--dry-run] [--approve] [--no-upload] [--only <sku,sku>]
   check
   candidates
   approve-new <sku...>`;
 
 async function main() {
-  const { command, flags, positional, config } = parseArgs(process.argv.slice(2));
+  const { command, flags, positional, config, only } = parseArgs(process.argv.slice(2));
   if (command === 'help' || flags.has('help')) {
     console.log(HELP);
     return 0;
@@ -219,7 +253,7 @@ async function main() {
   }
   const log = createLogger(cfg);
   switch (command) {
-    case 'sync': return cmdSync(cfg, log, flags);
+    case 'sync': return cmdSync(cfg, log, flags, only);
     case 'check': return cmdCheck(cfg, log);
     case 'candidates': return cmdCandidates(cfg, log);
     case 'approve-new': return cmdApproveNew(cfg, log, positional);
