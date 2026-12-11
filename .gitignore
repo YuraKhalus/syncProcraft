@@ -26,3 +26,6 @@ node_modules/
 state/
 /config.json
 **/config/new-products.txt
+
+# Архів для магазину
+dist/

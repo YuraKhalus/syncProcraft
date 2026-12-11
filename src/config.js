@@ -40,7 +40,7 @@ export const DEFAULTS = {
     maxChangedShare: 0.3,
   },
   github: { owner: '', repo: '', path: 'feed.xml', branch: 'main' },
-  telegram: { enabled: false, dailySummary: true },
+  telegram: { enabled: false, dailySummary: true, notifyOnPublish: true },
   paths: { state: 'state', out: 'out', logs: 'logs' },
 };
 

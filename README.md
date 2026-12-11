@@ -15,6 +15,9 @@
 
 ## Встановлення на ПК магазину
 
+Покрокова інструкція для магазину: [docs/DEPLOY.md](docs/DEPLOY.md). Коротко:
+
+
 1. Встановіть **Node.js 24 LTS** з nodejs.org.
 2. Скопіюйте папку проєкту в `C:\ProcraftSync` (без `node_modules`, `dev/fbdata`) і виконайте в ній:
    ```
@@ -59,6 +62,7 @@
 | `sync --only 030214,DT1800` | тестова публікація лише вказаних товарів; G2/G4 не перевіряються, стан не змінюється |
 | `check` | перевірити Firebird, каталог сайту, GitHub, Telegram |
 | `candidates` | `out/new-candidates.csv`: товари УкрСкладу, яких немає на сайті |
+| `telegram-chats` | ID чатів, які писали боту (для `TELEGRAM_CHAT_ID`, кілька через кому) |
 | `approve-new 030401 …` | схвалити нові товари для створення на сайті (потрібно `newProducts.enabled: true`) |
 
 Коди виходу: `0` — успіх, `1` — помилка, `2` — публікацію відмінено захисним правилом.
@@ -81,6 +85,7 @@
 | `feed.stockMode` | `quantity+status` | `quantity+status` / `quantity` / `status`: що передавати про наявність |
 | `feed.promoMode` | `auto` | `auto`: акції з «Акція ціни» та при зниженні ціни; `off`: стару ціну не передавати |
 | `feed.promo.minDropPct` | `5` | мінімальне зниження (%), яке стає акцією |
+| `telegram.notifyOnPublish` | `true` | повідомлення після кожної публікації: скільки цін ↑↓, що з'явилось / закінчилось |
 | `newProducts.enabled` | `false` | дозволити створення схвалених нових товарів |
 | `newProducts.maxPerRun` | `30` | G6: максимум нових за один запуск |
 | `missingInUkrsklad.mode` | `report` | `report`: лише звіт; `out_of_stock`: ставити «немає в наявності» |

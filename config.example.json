@@ -34,5 +34,5 @@
     "maxChangedShare": 0.3
   },
   "github": { "owner": "yuriiBiz", "repo": "feed", "path": "feed.xml", "branch": "main" },
-  "telegram": { "enabled": false, "dailySummary": true }
+  "telegram": { "enabled": false, "dailySummary": true, "notifyOnPublish": true }
 }

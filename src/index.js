@@ -6,6 +6,7 @@
 //   check                                         перевірити конфіг і всі з'єднання
 //   candidates                                    список товарів УкрСкладу, яких немає на сайті
 //   approve-new <sku...>                          схвалити нові товари для створення на сайті
+//   telegram-chats                                ID чатів, які писали боту (для TELEGRAM_CHAT_ID)
 // Загальний параметр: --config <шлях до config.json> (за замовчуванням ./config.json)
 // Коди виходу: 0 — успіх, 1 — помилка, 2 — публікацію відмінено захисним правилом.
 import fs from 'node:fs';
@@ -19,9 +20,10 @@ import { buildYml, validateYml, contentHash } from './feed/yml.js';
 import { writeReports } from './report.js';
 import { loadState, saveState, loadMeta, saveMeta, loadApproved, saveApproved } from './state.js';
 import { publish, checkAccess, rawUrl } from './publish/github.js';
-import { notify, checkBot } from './notify/telegram.js';
+import { notify, checkBot, chatIds, recentChats } from './notify/telegram.js';
 import { createLogger } from './log.js';
 import { acquireLock } from './lock.js';
+import { describeChanges, publishMessage } from './changes.js';
 
 const RUN_TIMEOUT_MS = 5 * 60_000;
 
@@ -143,12 +145,19 @@ async function cmdSync(cfg, log, flags, only) {
       log('info', `Вже на сайті, прибрано зі схвалених: ${p.approvedDone.join(', ')}`);
     }
 
+    let notifiedPublish = false;
+    if (res.changed && cfg.telegram.notifyOnPublish) {
+      const names = new Map(p.rows.map((r) => [r.sku, r.name]));
+      const ch = describeChanges(p.prev?.items, offers, names);
+      if (!p.prev || ch.lines.length) notifiedPublish = (await notify(cfg, publishMessage(ch, summary, !p.prev), log)) > 0;
+    }
     if (holds.length) {
       await notify(cfg, `⚠️ Procraft sync: утримано ${holds.length} цін (зміна > ${cfg.guards.maxItemPriceChange * 100} %)\n` +
         holds.slice(0, 20).map((h) => `${h.sku}: ${h.from} → ${h.to}`).join('\n') +
         '\nПеревірте та за потреби запустіть sync --approve', log);
     }
     if (meta.lastRunFailed) await notify(cfg, `✅ Procraft sync відновився: ${summary}`, log);
+    if (cfg.telegram.dailySummary && meta.lastSummaryDate !== today() && notifiedPublish) meta.lastSummaryDate = today();
     if (cfg.telegram.dailySummary && meta.lastSummaryDate !== today()) {
       const missing = reports.counts.missing_in_ukrsklad ?? 0;
       await notify(cfg, `✅ Procraft sync працює. ${summary}` +
@@ -199,9 +208,10 @@ async function cmdCheck(cfg, log) {
     await step('Telegram', async () => {
       const bot = await checkBot(cfg);
       let sendErr = '';
-      const sent = await notify(cfg, '🔧 Procraft sync: тестове повідомлення від команди check', (_l, m) => { sendErr = m; });
-      if (!sent) throw new Error(`бот @${bot} є, але повідомлення в чат не надіслано: ${sendErr} (перевірте TELEGRAM_CHAT_ID і що ви написали боту /start)`);
-      return `бот @${bot}, тестове повідомлення надіслано`;
+      const total = chatIds(cfg).length;
+      const sent = await notify(cfg, '🔧 Procraft sync: тестове повідомлення від команди check', (_l, m) => { sendErr = m; log('warn', m); });
+      if (sent < total) throw new Error(`бот @${bot}: доставлено ${sent} з ${total} чатів. ${sendErr} (перевірте TELEGRAM_CHAT_ID і що отримувач написав боту /start)`);
+      return `бот @${bot}, тестове повідомлення надіслано в ${sent} чат(и)`;
     });
   }
   else log('warn', '– Telegram: вимкнено');
@@ -233,11 +243,22 @@ async function cmdApproveNew(cfg, log, skus) {
   return added === skus.length ? 0 : 1;
 }
 
+async function cmdTelegramChats(cfg, log) {
+  if (!cfg.secrets.telegramToken) throw new Error('TELEGRAM_BOT_TOKEN не задано в .env');
+  const chats = await recentChats(cfg);
+  const known = new Set(chatIds(cfg));
+  if (!chats.length) log('warn', 'Нікого не знайдено. Попросіть отримувача написати боту /start (або додайте бота в групу й напишіть там) і повторіть протягом доби.');
+  for (const c of chats) log('info', `${c.id}\t${c.type}\t${c.name}${known.has(c.id) ? '\t(вже в TELEGRAM_CHAT_ID)' : ''}`);
+  log('info', 'Додайте потрібні ID у .env через кому: TELEGRAM_CHAT_ID=111,222,-100333');
+  return 0;
+}
+
 const HELP = `Використання: node src/index.js <команда> [--config config.json]
   sync [--dry-run] [--approve] [--no-upload] [--only <sku,sku>]
   check
   candidates
-  approve-new <sku...>`;
+  approve-new <sku...>
+  telegram-chats`;
 
 async function main() {
   const { command, flags, positional, config, only } = parseArgs(process.argv.slice(2));
@@ -257,6 +278,7 @@ async function main() {
     case 'check': return cmdCheck(cfg, log);
     case 'candidates': return cmdCandidates(cfg, log);
     case 'approve-new': return cmdApproveNew(cfg, log, positional);
+    case 'telegram-chats': return cmdTelegramChats(cfg, log);
     default:
       console.error(HELP);
       return 1;
