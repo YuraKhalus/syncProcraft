@@ -22,3 +22,28 @@ test('config.json і .env з BOM та CRLF (як їх зберігає Windows)'
   assert.equal(process.env.PCFG_TEST_A, 'abc');
   assert.equal(process.env.PCFG_TEST_B, 't1');
 });
+
+test('зайнятий файл звіту (EBUSY) не зупиняє запис — пишеться копія з часом', async () => {
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { writeSafe } = await import('../src/report.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pbusy-'));
+  const file = path.join(dir, 'report.csv');
+  assert.equal(writeSafe(file, 'a'), file);
+  // Імітуємо блокування Excel: перший запис кидає EBUSY.
+  const orig = fs.writeFileSync;
+  let first = true;
+  fs.writeFileSync = (f, c) => {
+    if (first) { first = false; throw Object.assign(new Error('busy'), { code: 'EBUSY' }); }
+    return orig(f, c);
+  };
+  const warns = [];
+  try {
+    const alt = writeSafe(file, 'b', (_l, m) => warns.push(m));
+    assert.match(path.basename(alt), /^report-\d{6}\.csv$/);
+    assert.equal(fs.readFileSync(alt, 'utf8'), 'b');
+    assert.equal(warns.length, 1);
+  } finally {
+    fs.writeFileSync = orig;
+  }
+});

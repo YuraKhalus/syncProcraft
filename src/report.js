@@ -43,10 +43,29 @@ export function changeRows(rows) {
 }
 
 /**
+ * Записати файл. Якщо він зайнятий (відкритий в Excel у Windows — EBUSY/EPERM), пише поруч копію
+ * з часом у назві й повертає її шлях, щоб відкритий звіт не зупиняв синхронізацію.
+ */
+export function writeSafe(file, content, log) {
+  try {
+    fs.writeFileSync(file, content);
+    return file;
+  } catch (e) {
+    if (!['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) throw e;
+    const d = new Date();
+    const stamp = [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join('');
+    const alt = file.replace(/(\.[^.\\/]+)?$/, `-${stamp}$1`);
+    fs.writeFileSync(alt, content);
+    log?.('warn', `${path.basename(file)} зайнятий (відкритий в Excel?) — записано ${path.basename(alt)}`);
+    return alt;
+  }
+}
+
+/**
  * Записати out/report.csv, out/assortment.csv, out/new-candidates.csv.
  * @returns {{report: string, assortment: string, candidates: string, counts: Record<string, number>}}
  */
-export function writeReports(cfg, rows) {
+export function writeReports(cfg, rows, log) {
   const dir = cfg.resolve(cfg.paths.out);
   fs.mkdirSync(dir, { recursive: true });
   const files = {
@@ -54,11 +73,12 @@ export function writeReports(cfg, rows) {
     assortment: path.join(dir, 'assortment.csv'),
     candidates: path.join(dir, 'new-candidates.csv'),
   };
-  fs.writeFileSync(
+  files.report = writeSafe(
     files.report,
     toCsv(['sku', 'name', 'status', 'site_price', 'new_price', 'old_price', 'site_stock', 'new_stock', 'qty', 'note'], changeRows(rows)),
+    log,
   );
-  fs.writeFileSync(
+  files.assortment = writeSafe(
     files.assortment,
     toCsv(
       ['sku', 'name', 'status', 'sklad_price', 'sklad_qty', 'site_price', 'site_stock', 'note'],
@@ -73,14 +93,16 @@ export function writeReports(cfg, rows) {
         note: r.note,
       })),
     ),
+    log,
   );
-  fs.writeFileSync(
+  files.candidates = writeSafe(
     files.candidates,
     toCsv(
       ['sku', 'name', 'price', 'qty'],
       rows.filter((r) => r.status === 'candidate' || r.status === 'new')
         .map((r) => ({ sku: r.sku, name: r.name, price: r.skladPrice, qty: r.skladQty })),
     ),
+    log,
   );
   const counts = {};
   for (const r of rows) counts[r.status] = (counts[r.status] ?? 0) + 1;

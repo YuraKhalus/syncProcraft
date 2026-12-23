@@ -17,7 +17,7 @@ import { loadSiteCatalog } from './siteCatalog.js';
 import { buildOffers } from './transform.js';
 import { checkFeed } from './guards.js';
 import { buildYml, validateYml, contentHash } from './feed/yml.js';
-import { writeReports } from './report.js';
+import { writeReports, writeSafe } from './report.js';
 import { loadState, saveState, loadMeta, saveMeta, loadApproved, saveApproved } from './state.js';
 import { publish, checkAccess, rawUrl } from './publish/github.js';
 import { notify, checkBot, chatIds, recentChats } from './notify/telegram.js';
@@ -53,7 +53,7 @@ async function prepare(cfg, log, { approve }) {
   const prev = loadState(cfg);
   const approved = loadApproved(cfg);
   const result = buildOffers({ items, site: site.products, prev, approved, cfg, approve });
-  const reports = writeReports(cfg, result.rows);
+  const reports = writeReports(cfg, result.rows, log);
   return { site, prev, approved, ...result, reports };
 }
 
@@ -101,8 +101,7 @@ async function cmdSync(cfg, log, flags, only) {
     });
     const xml = buildYml(offers, cfg.feed);
     abort.push(...validateYml(xml, offers.length).map((e) => `G5: ${e}`));
-    const feedPath = path.join(cfg.resolve(cfg.paths.out), 'feed.xml');
-    fs.writeFileSync(feedPath, xml);
+    const feedPath = writeSafe(path.join(cfg.resolve(cfg.paths.out), 'feed.xml'), xml, log);
     const promos = offers.filter((o) => o.oldPrice > 0).length;
     const preorders = offers.filter((o) => o.availability === 'preorder').length;
     const summary =

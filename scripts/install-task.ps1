@@ -23,6 +23,12 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+  [Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $isAdmin) {
+  throw 'Потрібні права адміністратора: Пуск -> PowerShell -> правою кнопкою -> "Запуск від імені адміністратора", і повторіть.'
+}
+
 if ($Uninstall) {
   Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
   Write-Host "Завдання '$TaskName' видалено."
