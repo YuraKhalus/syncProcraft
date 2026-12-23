@@ -9,9 +9,10 @@
  * @param {Set<string>} p.approved
  * @param {object} p.cfg
  * @param {boolean} p.approve            --approve
+ * @param {number} [p.soldOnlineNew]     скільки товарів щойно визнано проданими онлайн
  * @returns {{abort: string[], stats: {priceChanged: number, priced: number, changedShare: number, newCount: number}}}
  */
-export function checkFeed({ siteCount, prev, offers, site, approved, cfg, approve }) {
+export function checkFeed({ siteCount, prev, offers, site, approved, cfg, approve, soldOnlineNew = 0 }) {
   const g = cfg.guards;
   const abort = [];
 
@@ -51,6 +52,14 @@ export function checkFeed({ siteCount, prev, offers, site, approved, cfg, approv
   const rogue = newOffers.filter((o) => !approved.has(o.sku)).map((o) => o.sku);
   if (rogue.length) abort.push(`G6: нові SKU без схвалення: ${rogue.join(', ')}`);
   if (offers.some((o) => !o.isNew && !site.has(o.sku))) abort.push('G6: у фіді є SKU, якого немає на сайті');
+
+  // G7: забагато «проданих онлайн» одразу — схоже на збій фіду сайту, а не на замовлення
+  if (soldOnlineNew > cfg.onlineSales.maxPerRun && !approve) {
+    abort.push(
+      `G7: ${soldOnlineNew} товарів одночасно зникли з продажу на сайті (ліміт ${cfg.onlineSales.maxPerRun}). ` +
+        'Перевірте сайт; якщо це справді продажі — запустіть з --approve',
+    );
+  }
 
   return { abort, stats: { priceChanged, priced, changedShare, newCount: newOffers.length } };
 }

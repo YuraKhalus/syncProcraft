@@ -50,6 +50,13 @@ export function parseSiteCsv(text) {
   return products;
 }
 
+/** Сайт кешує фід на годину; унікальний параметр дає свіжу наявність (потрібно для захисту онлайн-продажів). */
+export function freshUrl(url, now = Date.now()) {
+  const u = new URL(url);
+  u.searchParams.set('_', String(now));
+  return u.href;
+}
+
 function toJson(cat) {
   return { source: cat.source, fetchedAt: cat.fetchedAt, products: Object.fromEntries(cat.products) };
 }
@@ -71,7 +78,7 @@ export async function loadSiteCatalog(cfg, log) {
 
   if (src.url) {
     try {
-      const res = await fetchWithRetry(src.url, { headers: { 'User-Agent': 'procraft-sync' } });
+      const res = await fetchWithRetry(freshUrl(src.url), { headers: { 'User-Agent': 'procraft-sync' } });
       const products = parseGoogleFeed(await res.text());
       if (products.size === 0) throw new Error('фід сайту не містить жодного товару');
       const cat = { products, source: 'url', fetchedAt: new Date().toISOString() };

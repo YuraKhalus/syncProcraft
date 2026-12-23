@@ -20,13 +20,23 @@ export function describeChanges(prevItems, offers, names, maxLines = 15) {
     }
     if (o.qty !== undefined && p.qty !== undefined) {
       if (p.qty === 0 && o.qty > 0) { c.inStock++; parts.push(`з'явився (${o.qty} шт.)`); }
-      else if (p.qty > 0 && o.qty === 0) { c.outOfStock++; parts.push('закінчився'); }
+      else if (p.qty > 0 && o.qty === 0) { c.outOfStock++; parts.push(o.soldOnline ? 'продано онлайн' : 'закінчився'); }
     }
     if (parts.length) lines.push(`• ${o.sku} ${(names.get(o.sku) ?? '').slice(0, 40)}: ${parts.join(', ')}`);
   }
   c.lines = lines.slice(0, maxLines);
   c.more = Math.max(0, lines.length - maxLines);
   return c;
+}
+
+/** Нагадування: замовлення з сайту, які ще не провели в УкрСкладі. */
+export function soldOnlineMessage(list, maxLines = 20) {
+  const lines = list.slice(0, maxLines).map((s) =>
+    `• ${s.sku} ${s.name.slice(0, 40)}: в УкрСкладі ще ${s.qty} шт.${s.isNew ? ' (нове)' : ''}`);
+  return ['🛒 Procraft: продано на сайті, але не проведено в УкрСкладі', ...lines,
+    ...(list.length > maxLines ? [`…і ще ${list.length - maxLines}`] : []),
+    'Проведіть продаж в УкрСкладі. До того на сайті буде «немає в наявності».',
+    'Якщо замовлення скасовано — поверніть залишок товару в адмінці сайту.'].join('\n');
 }
 
 /** Текст повідомлення про публікацію. */

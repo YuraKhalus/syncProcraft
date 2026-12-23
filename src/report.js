@@ -25,7 +25,7 @@ export function changeRows(rows) {
     const priceChange = o?.price !== undefined && r.sitePrice !== null && Math.abs(o.price - r.sitePrice) > 0.009;
     const stockChange = o && o.availability !== r.siteAvailability;
     const isHold = r.note.startsWith('утримано');
-    if (!(priceChange || stockChange || isHold || o?.isNew || o?.oldPrice !== undefined)) continue;
+    if (!(priceChange || stockChange || isHold || o?.soldOnline || o?.isNew || o?.oldPrice !== undefined)) continue;
     out.push({
       sku: r.sku,
       name: r.name,

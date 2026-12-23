@@ -27,6 +27,7 @@
   },
   "missingInUkrsklad": { "mode": "report" },
   "preorder": { "enabled": false },
+  "onlineSales": { "enabled": true, "maxPerRun": 20 },
   "guards": {
     "minSiteSkuRatio": 0.5,
     "minOffersRatio": 0.8,

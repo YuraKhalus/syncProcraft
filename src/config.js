@@ -34,6 +34,8 @@ export const DEFAULTS = {
   // «Передзамовлення» для товарів, що є і в УкрСкладі, і на сайті, коли ціна 0 або залишок 0.
   // Ціну таким товарам не синхронізуємо.
   preorder: { enabled: false },
+  // Захист від повторного продажу: товар розкупили на сайті, а в УкрСкладі продаж ще не проведено.
+  onlineSales: { enabled: true, maxPerRun: 20 },
   guards: {
     minSiteSkuRatio: 0.5,
     minOffersRatio: 0.8,
@@ -86,6 +88,10 @@ export function validate(cfg, { needPublish = false } = {}) {
     if (typeof v !== 'number' || v < 0 || v > 1) errors.push(`guards.${k} має бути числом від 0 до 1`);
   }
   if (typeof cfg.preorder.enabled !== 'boolean') errors.push('preorder.enabled має бути true або false');
+  if (typeof cfg.onlineSales.enabled !== 'boolean') errors.push('onlineSales.enabled має бути true або false');
+  if (!Number.isInteger(cfg.onlineSales.maxPerRun) || cfg.onlineSales.maxPerRun < 1) {
+    errors.push('onlineSales.maxPerRun має бути цілим числом від 1');
+  }
   if (!(cfg.feed.promo.minDropPct > 0 && cfg.feed.promo.minDropPct < 100)) {
     errors.push('feed.promo.minDropPct має бути від 0 до 100');
   }

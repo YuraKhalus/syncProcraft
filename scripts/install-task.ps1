@@ -3,7 +3,7 @@
   Реєструє синхронізатор у Планувальнику завдань Windows.
 
 .DESCRIPTION
-  Щодня з -Start, далі щогодини протягом -Hours годин.
+  Щодня з -Start, далі кожні -EveryMinutes хвилин протягом -Hours годин.
   - «Запускати якнайшвидше після пропущеного запуску» (ПК увімкнули пізніше).
   - Друга копія не стартує, поки працює перша; тайм-аут 10 хв.
   - Тип входу S4U: працює у фоні без вікна консолі й без збереження пароля
@@ -19,6 +19,7 @@ param(
   [string]$TaskName = 'ProcraftSync',
   [string]$Start = '08:00',
   [int]$Hours = 12,
+  [int]$EveryMinutes = 15,
   [switch]$Uninstall
 )
 $ErrorActionPreference = 'Stop'
@@ -43,7 +44,7 @@ $action = New-ScheduledTaskAction -Execute $node -Argument 'src\index.js sync' -
 
 $trigger = New-ScheduledTaskTrigger -Daily -At $Start
 $repeat = New-ScheduledTaskTrigger -Once -At $Start `
-  -RepetitionInterval (New-TimeSpan -Hours 1) -RepetitionDuration (New-TimeSpan -Hours $Hours)
+  -RepetitionInterval (New-TimeSpan -Minutes $EveryMinutes) -RepetitionDuration (New-TimeSpan -Hours $Hours)
 $trigger.Repetition = $repeat.Repetition
 
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew `
@@ -54,7 +55,7 @@ $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" 
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings `
   -Principal $principal -Description 'Синхронізація цін і залишків УкрСклад -> procraftshop.com' -Force | Out-Null
 
-Write-Host "Завдання '$TaskName' зареєстровано: щодня з $Start, щогодини протягом $Hours год."
+Write-Host "Завдання '$TaskName' зареєстровано: щодня з $Start, кожні $EveryMinutes хв протягом $Hours год."
 Write-Host "Node: $node"
 Write-Host "Папка: $InstallDir"
 Write-Host "Запустити зараз:  Start-ScheduledTask -TaskName $TaskName"

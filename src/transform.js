@@ -13,8 +13,10 @@
  * @typedef {object} StateItem
  * @property {number} base       «Розд. ціна», яку востаннє прийнято (база для порівняння)
  * @property {number} price      ціна, яку востаннє передано у фід
- * @property {number} qty
+ * @property {number} qty        кількість, яку востаннє передано у фід
  * @property {PromoState|null} promo
+ * @property {boolean} [seenInStock]  сайт показував «є» вже після того, як ми передали кількість > 0
+ * @property {{qty: number, since: string}|null} [soldOnline]  продано на сайті, не проведено в УкрСкладі (qty — залишок УкрСкладу)
  *
  * @typedef {object} Offer
  * @property {string} sku
@@ -23,6 +25,7 @@
  * @property {number} [qty]      відсутня → кількість не передається (передзамовлення)
  * @property {import('./siteCatalog.js').Availability} availability
  * @property {boolean} [isNew]
+ * @property {boolean} [soldOnline]  кількість 0, бо товар розкупили на сайті
  * @property {string} [name]
  * @property {string} [category]
  *
@@ -133,6 +136,34 @@ export function applyPromo(cur, prevItem, hasState, feedCfg, nowIso) {
 }
 
 /**
+ * Захист від повторного продажу (ТЗ 1.4 п.9). Клієнт розкупив товар на сайті, а в УкрСкладі продаж
+ * ще не проведено: передаємо 0, доки залишок УкрСкладу не зміниться або сайт знову не покаже «є».
+ *
+ * Спрацьовує лише на переході «є» → «немає»: щойно привезений товар сайт теж показує як «немає»,
+ * доки не імпортує фід, і це не продаж.
+ * @param {number} qty  залишок УкрСкладу
+ * @param {import('./siteCatalog.js').Availability|null} siteAvail
+ * @param {StateItem|undefined} prevItem
+ * @param {boolean} siteLive  каталог сайту щойно завантажено (не кеш і не CSV)
+ * @param {string} nowIso
+ * @returns {{soldOnline: {qty: number, since: string}|null, seenInStock: boolean, isNew: boolean}}
+ */
+export function onlineSale(qty, siteAvail, prevItem, siteLive, nowIso) {
+  const held = prevItem?.soldOnline ?? null;
+  const seenBefore = prevItem?.seenInStock ?? false;
+  if (held && qty === held.qty && !(siteLive && siteAvail === 'in_stock')) {
+    return { soldOnline: held, seenInStock: false, isNew: false };
+  }
+  // Без свіжих даних сайту нічого нового не вирішуємо, лише пам'ятаємо попереднє спостереження
+  if (!siteLive) return { soldOnline: null, seenInStock: seenBefore && qty > 0, isNew: false };
+  if (qty > 0 && seenBefore && siteAvail === 'out_of_stock' && prevItem.qty === qty) {
+    return { soldOnline: { qty, since: nowIso }, seenInStock: false, isNew: true };
+  }
+  const seenInStock = qty > 0 && siteAvail === 'in_stock' && (prevItem?.qty ?? 0) > 0;
+  return { soldOnline: null, seenInStock, isNew: false };
+}
+
+/**
  * Головне перетворення.
  * @param {object} p
  * @param {SkladItem[]} p.items
@@ -142,8 +173,9 @@ export function applyPromo(cur, prevItem, hasState, feedCfg, nowIso) {
  * @param {object} p.cfg
  * @param {boolean} [p.approve]        --approve: прийняти різкі зміни цін (без утримання G3)
  * @param {Date} [p.now]
+ * @param {boolean} [p.siteLive]       каталог сайту свіжий (з URL), а не з кешу чи CSV
  */
-export function buildOffers({ items, site, prev, approved, cfg, approve = false, now = new Date() }) {
+export function buildOffers({ items, site, prev, approved, cfg, approve = false, now = new Date(), siteLive = true }) {
   const nowIso = now.toISOString();
   const sklad = mergeSklad(items);
   const hasState = Boolean(prev);
@@ -156,6 +188,7 @@ export function buildOffers({ items, site, prev, approved, cfg, approve = false,
   /** @type {string[]} */ const warnings = [];
   /** @type {Record<string, StateItem>} */ const nextItems = { ...prevItems };
   /** @type {string[]} */ const approvedDone = [];
+  /** @type {Array<{sku: string, name: string, qty: number, since: string, isNew: boolean}>} */ const soldOnline = [];
 
   const allSkus = new Set([...site.keys(), ...sklad.keys()]);
   for (const sku of [...allSkus].sort()) {
@@ -203,12 +236,21 @@ export function buildOffers({ items, site, prev, approved, cfg, approve = false,
       }
       row.status = 'synced';
       /** @type {Offer} */
-      const offer = { sku, qty: s.qty, availability: stockOf(s.qty) };
+      const sale = cfg.onlineSales.enabled
+        ? onlineSale(s.qty, w.availability, prevItem, siteLive, nowIso)
+        : { soldOnline: null, seenInStock: false, isNew: false };
+      const qty = sale.soldOnline ? 0 : s.qty;
+      const stock = { qty, seenInStock: sale.seenInStock, soldOnline: sale.soldOnline };
+      const offer = { sku, qty, availability: stockOf(qty) };
+      if (sale.soldOnline) {
+        offer.soldOnline = true;
+        soldOnline.push({ sku, name: s.name, ...sale.soldOnline, isNew: sale.isNew });
+      }
 
       if (s.base === null) {
         row.note = 'дублікат SKU з різними цінами — ціну не передаємо';
         warnings.push(`${sku}: ${row.note}`);
-        if (prevItem) nextItems[sku] = { ...prevItem, qty: s.qty };
+        if (prevItem) nextItems[sku] = { ...prevItem, ...stock };
       } else {
         // G3: різка зміна ціни відносно попередньої публікації (або сайту на першому запуску)
         const ref = prevItem?.base ?? w.price;
@@ -216,15 +258,18 @@ export function buildOffers({ items, site, prev, approved, cfg, approve = false,
         if (ref && changePct > maxChange && !approve) {
           holds.push({ sku, name: s.name, from: ref, to: s.base, changePct: round2(changePct * 100) });
           row.note = `утримано: ціна ${ref} → ${s.base} (${round2(changePct * 100)} %)`;
-          if (prevItem) nextItems[sku] = { ...prevItem, qty: s.qty };
+          if (prevItem) nextItems[sku] = { ...prevItem, ...stock };
         } else {
           const r = applyPromo(s, prevItem, hasState, cfg.feed, nowIso);
           offer.price = r.price;
           if (r.oldPrice !== undefined) offer.oldPrice = r.oldPrice;
-          nextItems[sku] = { base: s.base, price: r.price, qty: s.qty, promo: r.promo };
+          nextItems[sku] = { base: s.base, price: r.price, promo: r.promo, ...stock };
           if (r.promo && !prevItem?.promo) row.note = `акція: ${r.promo.oldPrice} → ${r.price}`;
           else if (r.oldPrice === 0) row.note = 'акцію знято';
         }
+      }
+      if (sale.soldOnline) {
+        row.note = [row.note, `продано онлайн, не проведено в УкрСкладі (там ${s.qty} шт.)`].filter(Boolean).join('; ');
       }
       row.offer = offer;
       offers.push(offer);
@@ -261,5 +306,5 @@ export function buildOffers({ items, site, prev, approved, cfg, approve = false,
     }
   }
 
-  return { offers, rows, holds, warnings, nextItems, approvedDone };
+  return { offers, rows, holds, warnings, nextItems, approvedDone, soldOnline };
 }

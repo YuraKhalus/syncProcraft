@@ -130,7 +130,9 @@ Copy-Item "$new\package.json", "$new\package-lock.json", "$new\config.example.js
 cd C:\ProcraftSync
 npm.cmd ci --omit=dev
 node src\index.js check
+powershell -ExecutionPolicy Bypass -File scripts\install-task.ps1
 ```
+Останній рядок оновлює розклад, тому PowerShell має бути запущений **від імені адміністратора**.
 
 Вимкнути автозапуск:
 ```powershell

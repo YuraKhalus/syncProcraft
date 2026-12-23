@@ -23,7 +23,7 @@ import { publish, checkAccess, rawUrl } from './publish/github.js';
 import { notify, checkBot, chatIds, recentChats } from './notify/telegram.js';
 import { createLogger } from './log.js';
 import { acquireLock } from './lock.js';
-import { describeChanges, publishMessage } from './changes.js';
+import { describeChanges, publishMessage, soldOnlineMessage } from './changes.js';
 
 const RUN_TIMEOUT_MS = 5 * 60_000;
 
@@ -44,6 +44,13 @@ function parseArgs(argv) {
 
 const today = () => new Date().toISOString().slice(0, 10);
 
+/** Те саме повідомлення не повторювати частіше, ніж раз на 6 год (запуски щочверть години). */
+async function notifyOnce(cfg, meta, key, text, log) {
+  const last = meta.sent?.[key];
+  if (last?.text === text && Date.now() - last.at < 6 * 3_600_000) return;
+  if (await notify(cfg, text, log)) meta.sent = { ...meta.sent, [key]: { text, at: Date.now() } };
+}
+
 /** Зібрати все спільне для sync / candidates: дані, пропозиції, звіти. */
 async function prepare(cfg, log, { approve }) {
   const items = await readItems(cfg.firebird);
@@ -52,7 +59,7 @@ async function prepare(cfg, log, { approve }) {
   log('info', `Сайт: ${site.products.size} товарів (джерело: ${site.source}, ${site.fetchedAt})`);
   const prev = loadState(cfg);
   const approved = loadApproved(cfg);
-  const result = buildOffers({ items, site: site.products, prev, approved, cfg, approve });
+  const result = buildOffers({ items, site: site.products, prev, approved, cfg, approve, siteLive: site.source === 'url' });
   const reports = writeReports(cfg, result.rows, log);
   return { site, prev, approved, ...result, reports };
 }
@@ -73,7 +80,7 @@ async function cmdSync(cfg, log, flags, only) {
   try {
     const p = await prepare(cfg, log, { approve });
     let { offers, holds } = p;
-    const { warnings, reports } = p;
+    const { warnings, reports, soldOnline } = p;
     let guardCfg = cfg;
     if (only) {
       // Тестовий режим: лише вибрані SKU. G2/G4 тут не мають сенсу (фід навмисно крихітний),
@@ -95,9 +102,11 @@ async function cmdSync(cfg, log, flags, only) {
     log('info', `Статуси: ${JSON.stringify(reports.counts)}`);
     for (const w of warnings) log('warn', w);
     for (const h of holds) log('warn', `Утримано ціну ${h.sku}: ${h.from} → ${h.to} (${h.changePct} %)`);
+    for (const s of soldOnline) log('warn', `Продано онлайн, не проведено в УкрСкладі: ${s.sku} (там ${s.qty} шт., з ${s.since})`);
 
     const { abort, stats } = checkFeed({
       siteCount: p.site.products.size, prev: p.prev, offers, site: p.site.products, approved: p.approved, cfg: guardCfg, approve,
+      soldOnlineNew: soldOnline.filter((s) => s.isNew).length,
     });
     const xml = buildYml(offers, cfg.feed);
     abort.push(...validateYml(xml, offers.length).map((e) => `G5: ${e}`));
@@ -106,14 +115,14 @@ async function cmdSync(cfg, log, flags, only) {
     const preorders = offers.filter((o) => o.availability === 'preorder').length;
     const summary =
       `товарів у фіді: ${offers.length}, змінених цін: ${stats.priceChanged}, утримано: ${holds.length}, ` +
-      `акцій: ${promos}, передзамовлень: ${preorders}, нових: ${stats.newCount}`;
+      `акцій: ${promos}, передзамовлень: ${preorders}, нових: ${stats.newCount}, продано онлайн: ${soldOnline.length}`;
     log('info', `Фід: ${feedPath} (${summary})`);
     log('info', `Звіт змін: ${reports.report}`);
 
     if (abort.length) {
       for (const a of abort) log('error', a);
       if (!dryRun) {
-        await notify(cfg, `⛔ Procraft sync: публікацію ВІДМІНЕНО\n${abort.join('\n')}`, log);
+        await notifyOnce(cfg, meta, 'fail', `⛔ Procraft sync: публікацію ВІДМІНЕНО\n${abort.join('\n')}`, log);
         meta.lastRunFailed = true;
       }
       return 2;
@@ -150,8 +159,12 @@ async function cmdSync(cfg, log, flags, only) {
       const ch = describeChanges(p.prev?.items, offers, names);
       if (!p.prev || ch.lines.length) notifiedPublish = (await notify(cfg, publishMessage(ch, summary, !p.prev), log)) > 0;
     }
+    // Одразу про кожен новий такий товар і нагадування раз на день, доки не проведуть
+    if (soldOnline.length && (soldOnline.some((s) => s.isNew) || meta.lastSoldOnlineDate !== today())) {
+      if (await notify(cfg, soldOnlineMessage(soldOnline), log)) meta.lastSoldOnlineDate = today();
+    }
     if (holds.length) {
-      await notify(cfg, `⚠️ Procraft sync: утримано ${holds.length} цін (зміна > ${cfg.guards.maxItemPriceChange * 100} %)\n` +
+      await notifyOnce(cfg, meta, 'holds', `⚠️ Procraft sync: утримано ${holds.length} цін (зміна > ${cfg.guards.maxItemPriceChange * 100} %)\n` +
         holds.slice(0, 20).map((h) => `${h.sku}: ${h.from} → ${h.to}`).join('\n') +
         '\nПеревірте та за потреби запустіть sync --approve', log);
     }
@@ -164,10 +177,11 @@ async function cmdSync(cfg, log, flags, only) {
       meta.lastSummaryDate = today();
     }
     meta.lastRunFailed = false;
+    if (meta.sent) delete meta.sent.fail;
   } catch (e) {
     log('error', e.stack ?? String(e));
     if (!dryRun) {
-      await notify(cfg, `❌ Procraft sync: помилка\n${e.message}`, log);
+      await notifyOnce(cfg, meta, 'fail', `❌ Procraft sync: помилка\n${e.message}`, log);
       meta.lastRunFailed = true;
     }
     exitCode = 1;
