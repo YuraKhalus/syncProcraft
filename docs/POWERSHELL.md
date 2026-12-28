@@ -118,21 +118,7 @@ Start-Process 'C:\ProcraftSync\out\report.csv'
 node src\index.js sync --approve
 ```
 
-Оновити синхронізатор до нової версії (налаштування, секрети й `state` не чіпає):
-```powershell
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$new = "$env:TEMP\procraft-new"
-Invoke-WebRequest 'https://github.com/YuraKhalus/syncProcraft/releases/latest/download/procraft-sync.zip' -OutFile "$env:TEMP\procraft-sync.zip" -UseBasicParsing
-Remove-Item $new -Recurse -Force -ErrorAction SilentlyContinue
-Expand-Archive "$env:TEMP\procraft-sync.zip" -DestinationPath $new
-Copy-Item "$new\src", "$new\scripts", "$new\docs" 'C:\ProcraftSync' -Recurse -Force
-Copy-Item "$new\package.json", "$new\package-lock.json", "$new\config.example.json", "$new\README.md" 'C:\ProcraftSync' -Force
-cd C:\ProcraftSync
-npm.cmd ci --omit=dev
-node src\index.js check
-powershell -ExecutionPolicy Bypass -File scripts\install-task.ps1
-```
-Останній рядок оновлює розклад, тому PowerShell має бути запущений **від імені адміністратора**.
+Оновити синхронізатор до нової версії: покроково в [UPDATE.md](UPDATE.md).
 
 Вимкнути автозапуск:
 ```powershell

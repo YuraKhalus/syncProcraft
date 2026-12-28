@@ -25,6 +25,7 @@ import { createLogger } from './log.js';
 import { acquireLock } from './lock.js';
 import { describeChanges, publishMessage, soldOnlineMessage } from './changes.js';
 
+const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const RUN_TIMEOUT_MS = 5 * 60_000;
 
 function parseArgs(argv) {
@@ -65,6 +66,7 @@ async function prepare(cfg, log, { approve }) {
 }
 
 async function cmdSync(cfg, log, flags, only) {
+  log('info', `Procraft sync v${VERSION}`);
   const dryRun = flags.has('dry-run');
   const noUpload = dryRun || flags.has('no-upload');
   const approve = flags.has('approve');

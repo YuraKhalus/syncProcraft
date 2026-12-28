@@ -34,7 +34,8 @@ export function parseGoogleFeed(xml) {
   for (const it of items) {
     const sku = String(it['g:id'] ?? '').trim();
     if (!sku) continue;
-    products.set(sku, { price: num(it['g:price']), availability: normAvailability(it['g:availability']) });
+    // Для акційного товару g:price — закреслена ціна, а діюча — у g:sale_price
+    products.set(sku, { price: num(it['g:sale_price']) ?? num(it['g:price']), availability: normAvailability(it['g:availability']) });
   }
   return products;
 }
@@ -78,7 +79,7 @@ export async function loadSiteCatalog(cfg, log) {
 
   if (src.url) {
     try {
-      const res = await fetchWithRetry(freshUrl(src.url), { headers: { 'User-Agent': 'procraft-sync' } });
+      const res = await fetchWithRetry(freshUrl(src.url), { headers: { 'User-Agent': 'procraft-sync' }, timeoutMs: 60_000 }, { retries: 2 });
       const products = parseGoogleFeed(await res.text());
       if (products.size === 0) throw new Error('фід сайту не містить жодного товару');
       const cat = { products, source: 'url', fetchedAt: new Date().toISOString() };

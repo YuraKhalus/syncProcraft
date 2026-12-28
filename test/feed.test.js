@@ -83,3 +83,11 @@ test('CSV: лапки, коми, переноси рядків, BOM', () => {
   assert.deepEqual(parseCsv(toCsv(['a', 'b'], [{ a: 'x,y', b: 'q"z' }])), [['a', 'b'], ['x,y', 'q"z']]);
   assert.deepEqual(parseCsv(toCsv(['spec:"Розмір", мм'], [{ 'spec:"Розмір", мм': '5' }])), [['spec:"Розмір", мм'], ['5']]);
 });
+
+test('Google-фід: для акційного товару береться діюча ціна (sale_price)', () => {
+  const xml = `<rss xmlns:g="http://base.google.com/ns/1.0"><channel>
+    <item><g:id>A01</g:id><g:price>2930.00 UAH</g:price><g:sale_price>2500.00 UAH</g:sale_price></item>
+    <item><g:id>A02</g:id><g:price>100.00 UAH</g:price></item></channel></rss>`;
+  const m = parseGoogleFeed(xml);
+  assert.deepEqual([m.get('A01').price, m.get('A02').price], [2500, 100]);
+});
